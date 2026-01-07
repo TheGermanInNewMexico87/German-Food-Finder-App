@@ -1,0 +1,1133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>German Food Finder (Embeddable)</title>
+
+  <!--
+    ================================
+    WHAT THIS FILE IS
+    ================================
+    A single, self-contained HTML file (HTML + CSS + JS in one) that you can:
+      - paste into your website page, OR
+      - host as its own file and embed via <iframe>.
+    It uses:
+      - Leaflet (map) + OpenStreetMap tiles
+      - Nominatim (geocoding: turning "Phoenix, AZ" into coordinates)
+      - Overpass API (finding places like restaurants/markets/etc near coordinates)
+    No API keys needed.
+  -->
+
+  <!-- ================================
+       LEAFLET (MAP LIBRARY)
+       ================================
+       We load Leaflet from a CDN.
+       Leaflet is lightweight and works well for embeds.
+  -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <style>
+    /* ============================================================
+       BASIC RESET
+       ============================================================ */
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+
+    /* ============================================================
+       EMBED-FRIENDLY PAGE WRAPPER
+       ============================================================
+       - max-width keeps it tidy on large screens
+       - width: 100% makes it fit inside embeds
+    */
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      line-height: 1.4;
+      color: #1f2937;          /* neutral dark text */
+      background: #f8fafc;     /* very light gray background */
+      padding: 16px;
+    }
+
+    .gff {
+      width: 100%;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    /* ============================================================
+       HEADER
+       ============================================================ */
+    .gff-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+
+    .gff-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .gff-subtitle {
+      margin: 0;
+      font-size: 13px;
+      color: #6b7280;
+    }
+
+    /* ============================================================
+       SEARCH PANEL (CARD)
+       ============================================================ */
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+      margin-bottom: 12px;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    /* Inputs expand nicely, but wrap on small screens */
+    .field {
+      flex: 1;
+      min-width: 220px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    label {
+      font-size: 12px;
+      color: #6b7280;
+      font-weight: 600;
+    }
+
+    input, select, button {
+      font: inherit;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 10px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      background: #ffffff;
+      color: #111827;
+      outline: none;
+    }
+
+    input:focus, select:focus {
+      border-color: #94a3b8;
+      box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.25);
+    }
+
+    /* Buttons */
+    .btn {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #d1d5db;
+      background: #ffffff;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .btn:hover {
+      background: #f9fafb;
+    }
+
+    .btn-primary {
+      border-color: #0f172a;
+      background: #0f172a;
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .btn-primary:hover {
+      background: #111c33;
+    }
+
+    .btn:disabled,
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    /* Small inline spinner for loading states */
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255,255,255,0.35);
+      border-top-color: rgba(255,255,255,1);
+      border-radius: 999px;
+      animation: spin 0.9s linear infinite;
+      display: none; /* shown only while loading */
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .spinner-dark {
+      border: 2px solid rgba(15,23,42,0.18);
+      border-top-color: rgba(15,23,42,0.95);
+    }
+
+    /* ============================================================
+       VIEW TOGGLE (LIST / MAP)
+       ============================================================ */
+    .toggle {
+      display: inline-flex;
+      border: 1px solid #e5e7eb;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+
+    .toggle button {
+      border: 0;
+      padding: 9px 12px;
+      background: transparent;
+      cursor: pointer;
+      font-weight: 700;
+      color: #475569;
+    }
+
+    .toggle button.active {
+      background: #0f172a;
+      color: #ffffff;
+    }
+
+    .top-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    /* ============================================================
+       LAYOUT: MAP + LIST
+       ============================================================
+       We show either:
+         - List (results cards), OR
+         - Map
+       But both exist in the DOM to keep state simple.
+    */
+    .map {
+      width: 100%;
+      height: 420px;
+      border-radius: 14px;
+      border: 1px solid #e5e7eb;
+      overflow: hidden;
+      background: #e5e7eb;
+      display: none; /* default hidden; list shown by default */
+    }
+
+    .results {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 12px;
+    }
+
+    .result {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 12px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.04);
+    }
+
+    .result h3 {
+      margin: 0 0 6px 0;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+
+    .meta {
+      display: grid;
+      gap: 4px;
+      font-size: 13px;
+      color: #475569;
+    }
+
+    .pillrow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .pill {
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid #e5e7eb;
+      background: #f8fafc;
+      color: #0f172a;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .linkbtn {
+      text-decoration: none;
+      border: 1px solid #d1d5db;
+      padding: 8px 10px;
+      border-radius: 10px;
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      color: #0f172a;
+      background: #ffffff;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .linkbtn:hover { background: #f9fafb; }
+
+    /* ============================================================
+       EMPTY / STATUS MESSAGE
+       ============================================================ */
+    .status {
+      padding: 14px;
+      border: 1px dashed #cbd5e1;
+      border-radius: 14px;
+      color: #475569;
+      background: #ffffff;
+      margin-bottom: 12px;
+    }
+
+    /* ============================================================
+       FOOTER
+       ============================================================ */
+    .gff-footer {
+      margin-top: 14px;
+      text-align: center;
+      color: #6b7280;
+      font-size: 13px;
+    }
+
+    /* ============================================================
+       MOBILE TWEAKS
+       ============================================================ */
+    @media (max-width: 540px) {
+      body { padding: 10px; }
+      .map { height: 360px; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="gff" id="gff-root">
+    <!-- ================================
+         HEADER (NO LANGUAGE SELECTOR)
+         ================================ -->
+    <div class="gff-header">
+      <div>
+        <h1 class="gff-title">German Food Finder</h1>
+        <p class="gff-subtitle">Search restaurants, bakeries, markets, and more — near a place or your GPS.</p>
+      </div>
+
+      <!-- View toggle (List / Map) -->
+      <div class="toggle" aria-label="View toggle">
+        <button id="btnList" class="active" type="button">List</button>
+        <button id="btnMap" type="button">Map</button>
+      </div>
+    </div>
+
+    <!-- ================================
+         SEARCH / FILTERS CARD
+         ================================ -->
+    <div class="card">
+      <div class="row">
+        <!-- Keyword input -->
+        <div class="field">
+          <label for="q">What are you looking for?</label>
+          <!-- Examples: bratwurst, German bakery, sauerkraut -->
+          <input id="q" type="text" placeholder="bratwurst, German bakery, sauerkraut..." autocomplete="off" />
+        </div>
+
+        <!-- Location input + GPS button -->
+        <div class="field">
+          <label for="where">Where?</label>
+          <div class="row" style="gap: 8px;">
+            <!-- Location text box (city, state, address, etc.) -->
+            <input id="where" type="text" placeholder="City, state, or address (or use GPS)" autocomplete="off" />
+            <!-- GPS button -->
+            <button id="btnGps" class="btn" type="button" title="Use my current location">
+              <span>Use GPS</span>
+              <!-- Dark spinner for GPS action -->
+              <span id="gpsSpinner" class="spinner spinner-dark" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filters row -->
+      <div class="row" style="margin-top: 10px;">
+        <!-- Radius filter -->
+        <div class="field" style="min-width: 170px; flex: 0.6;">
+          <label for="radius">Radius</label>
+          <select id="radius">
+            <!--
+              Requested expanded options:
+              - keep the common ones
+              - add 15, 30, 75, 100
+            -->
+            <option value="1">1 mile</option>
+            <option value="5">5 miles</option>
+            <option value="10" selected>10 miles</option>
+            <option value="15">15 miles</option>
+            <option value="25">25 miles</option>
+            <option value="30">30 miles</option>
+            <option value="50">50 miles</option>
+            <option value="75">75 miles</option>
+            <option value="100">100 miles</option>
+          </select>
+        </div>
+
+        <!-- Category filter -->
+        <div class="field" style="min-width: 220px; flex: 0.9;">
+          <label for="category">Category</label>
+          <select id="category">
+            <option value="all" selected>All categories</option>
+            <option value="restaurant">Restaurants</option>
+            <option value="bakery">Bakeries</option>
+            <option value="market">Markets / Grocery</option>
+            <option value="delicatessen">Delicatessen</option>
+            <option value="cafe">Cafés</option>
+          </select>
+        </div>
+
+        <!-- Search button (NO PRICE RANGE FILTER UI) -->
+        <div class="field" style="min-width: 170px; flex: 0.5;">
+          <label>&nbsp;</label>
+          <button id="btnSearch" class="btn btn-primary" type="button">
+            <span id="searchText">Find German Food</span>
+            <span id="searchSpinner" class="spinner" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================
+         STATUS / FEEDBACK AREA
+         ================================ -->
+    <div id="status" class="status">
+      Enter a keyword + location (or use GPS), then click <b>Find German Food</b>.
+    </div>
+
+    <!-- ================================
+         MAP (LEAFLET)
+         ================================ -->
+    <div id="map" class="map" aria-label="Map view"></div>
+
+    <!-- ================================
+         RESULTS (LIST VIEW)
+         ================================ -->
+    <div id="results" class="results" aria-label="Results list"></div>
+
+    <!-- ================================
+         FOOTER LABEL
+         ================================ -->
+    <div class="gff-footer">Brought to you by The German in New Mexico</div>
+  </div>
+
+  <!-- Leaflet JS (map library) -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <script>
+    /* ============================================================
+       GERMAIN FOOD FINDER — SIMPLE, FUNCTIONAL VERSION
+       ============================================================ */
+
+    /* ------------------------------
+       DOM REFERENCES (grab once)
+       ------------------------------ */
+    const elQ = document.getElementById("q");
+    const elWhere = document.getElementById("where");
+    const elRadius = document.getElementById("radius");
+    const elCategory = document.getElementById("category");
+
+    const elBtnGps = document.getElementById("btnGps");
+    const elGpsSpinner = document.getElementById("gpsSpinner");
+
+    const elBtnSearch = document.getElementById("btnSearch");
+    const elSearchText = document.getElementById("searchText");
+    const elSearchSpinner = document.getElementById("searchSpinner");
+
+    const elStatus = document.getElementById("status");
+    const elResults = document.getElementById("results");
+
+    const elBtnList = document.getElementById("btnList");
+    const elBtnMap = document.getElementById("btnMap");
+    const elMap = document.getElementById("map");
+
+    /* ------------------------------
+       APP STATE
+       ------------------------------
+       We store:
+         - user’s GPS coords (if they used GPS)
+         - current map + markers
+         - last search results (so map/list can be toggled)
+    */
+    let userCoords = null;       // { lat, lon } or null
+    let map = null;              // Leaflet map instance
+    let markersLayer = null;     // Leaflet layer group for markers
+    let lastResults = [];        // array of normalized result objects
+    let lastCenter = null;       // { lat, lon } used for distance computations
+
+    /* ============================================================
+       UTILITIES
+       ============================================================ */
+
+    // Convert miles to meters (Overpass uses meters for radius).
+    function milesToMeters(miles) {
+      return miles * 1609.344;
+    }
+
+    // Haversine distance (approx) between two lat/lon points.
+    // Returns distance in miles.
+    function haversineMiles(lat1, lon1, lat2, lon2) {
+      const R = 3958.7613; // Earth radius in miles
+      const toRad = (deg) => (deg * Math.PI) / 180;
+
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // Small helper: set status message.
+    function setStatus(html) {
+      elStatus.innerHTML = html;
+    }
+
+    // Small helper: enable/disable search UI while loading.
+    function setLoading(isLoading) {
+      elBtnSearch.disabled = isLoading;
+      elSearchSpinner.style.display = isLoading ? "inline-block" : "none";
+      elSearchText.textContent = isLoading ? "Searching..." : "Find German Food";
+    }
+
+    // Similar helper for GPS button loading state.
+    function setGpsLoading(isLoading) {
+      elBtnGps.disabled = isLoading;
+      elGpsSpinner.style.display = isLoading ? "inline-block" : "none";
+    }
+
+    /* ============================================================
+       MAP SETUP (LAZY INIT)
+       ============================================================
+       We only create the Leaflet map once (the first time we need it).
+    */
+    function ensureMap() {
+      if (map) return;
+
+      // Show the map container (so Leaflet can compute sizes correctly).
+      elMap.style.display = "block";
+
+      // Create map centered on a default (will be re-centered after a search).
+      map = L.map("map", {
+        zoomControl: true,
+        scrollWheelZoom: false, // friendlier for embedded pages; users can click +/-
+      }).setView([39.8283, -98.5795], 4); // approximate center of USA
+
+      // Add OSM tile layer (free, no key).
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+
+      // Marker layer group, so we can clear/re-add markers each search.
+      markersLayer = L.layerGroup().addTo(map);
+    }
+
+    // Clear all markers from the map.
+    function clearMarkers() {
+      if (!markersLayer) return;
+      markersLayer.clearLayers();
+    }
+
+    // Add markers for results + fit bounds.
+    function renderMap(results, center) {
+      ensureMap();
+      clearMarkers();
+
+      // Add a marker for the search center (user location or geocoded location).
+      const centerMarker = L.marker([center.lat, center.lon]).addTo(markersLayer);
+      centerMarker.bindPopup("<b>Search Center</b>");
+
+      // Collect bounds so we can auto-zoom to fit everything.
+      const bounds = L.latLngBounds([ [center.lat, center.lon] ]);
+
+      // Add one marker per result.
+      results.forEach((r) => {
+        if (typeof r.lat !== "number" || typeof r.lon !== "number") return;
+
+        const m = L.marker([r.lat, r.lon]).addTo(markersLayer);
+        m.bindPopup(`
+          <b>${escapeHtml(r.name)}</b><br/>
+          ${escapeHtml(r.address || "Address not listed")}
+          <br/><small>${r.distanceMiles.toFixed(1)} mi</small>
+        `);
+        bounds.extend([r.lat, r.lon]);
+      });
+
+      // Fit map to markers, with padding.
+      try {
+        map.fitBounds(bounds, { padding: [20, 20] });
+      } catch (e) {
+        // If something goes weird, fall back to a reasonable zoom.
+        map.setView([center.lat, center.lon], 12);
+      }
+
+      // Leaflet needs a resize invalidate when container was hidden before.
+      setTimeout(() => map.invalidateSize(), 50);
+    }
+
+    /* ============================================================
+       HTML SAFETY (BASIC)
+       ============================================================
+       We escape HTML to avoid accidental injection when showing data
+       from Overpass tags.
+    */
+    function escapeHtml(str) {
+      if (!str) return "";
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    /* ============================================================
+       GEOCODING (NOMINATIM)
+       ============================================================
+       Convert a typed location (e.g., "Santa Fe, NM") into lat/lon.
+       Nominatim usage policy expects a valid User-Agent/Referer,
+       and responsible request rates. Keep searches user-triggered.
+    */
+    async function geocodeLocation(query) {
+      const url = new URL("https://nominatim.openstreetmap.org/search");
+      url.searchParams.set("q", query);
+      url.searchParams.set("format", "json");
+      url.searchParams.set("limit", "1");
+
+      const res = await fetch(url.toString(), {
+        headers: {
+          // Some hosts are strict; providing a clear UA helps.
+          "Accept": "application/json"
+        }
+      });
+
+      if (!res.ok) {
+        throw new Error("Geocoding failed (network error).");
+      }
+
+      const data = await res.json();
+      if (!data || data.length === 0) {
+        return null;
+      }
+
+      return {
+        lat: parseFloat(data[0].lat),
+        lon: parseFloat(data[0].lon),
+        displayName: data[0].display_name
+      };
+    }
+
+    /* ============================================================
+       SEARCH (OVERPASS API)
+       ============================================================
+       We query OpenStreetMap data via Overpass.
+       Strategy:
+         - Search around a center point within a radius (meters)
+         - Pull places likely to offer German food:
+             restaurants/cafes/bakeries/markets/delis
+         - Prefer places with cuisine=german OR name/description matches keyword
+       Notes:
+         - Overpass can be slow sometimes. We show loading states.
+         - OSM data varies by region: results quality depends on local mapping.
+    */
+    async function overpassSearch(center, radiusMeters, keyword, category) {
+      // Normalize inputs.
+      const kw = (keyword || "").trim();
+      const kwRegex = kw ? kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : ""; // escape for regex
+      const around = `around:${Math.round(radiusMeters)},${center.lat},${center.lon}`;
+
+      // Decide what OSM features to query based on chosen category.
+      // We'll create a small set of amenity/shop tags to look for.
+      let filters = [];
+
+      if (category === "restaurant") {
+        filters = [
+          `node["amenity"="restaurant"](${around});`,
+          `way["amenity"="restaurant"](${around});`,
+          `relation["amenity"="restaurant"](${around});`
+        ];
+      } else if (category === "bakery") {
+        filters = [
+          `node["shop"="bakery"](${around});`,
+          `way["shop"="bakery"](${around});`,
+          `relation["shop"="bakery"](${around});`
+        ];
+      } else if (category === "market") {
+        filters = [
+          `node["shop"~"supermarket|convenience|grocery"](${around});`,
+          `way["shop"~"supermarket|convenience|grocery"](${around});`,
+          `relation["shop"~"supermarket|convenience|grocery"](${around});`
+        ];
+      } else if (category === "delicatessen") {
+        // OSM often uses shop=deli for delis.
+        filters = [
+          `node["shop"~"deli|butcher"](${around});`,
+          `way["shop"~"deli|butcher"](${around});`,
+          `relation["shop"~"deli|butcher"](${around});`
+        ];
+      } else if (category === "cafe") {
+        filters = [
+          `node["amenity"="cafe"](${around});`,
+          `way["amenity"="cafe"](${around});`,
+          `relation["amenity"="cafe"](${around});`
+        ];
+      } else {
+        // "all": search a broader set
+        filters = [
+          `node["amenity"~"restaurant|cafe|fast_food"](${around});`,
+          `way["amenity"~"restaurant|cafe|fast_food"](${around});`,
+          `relation["amenity"~"restaurant|cafe|fast_food"](${around});`,
+
+          `node["shop"~"bakery|deli|supermarket|convenience|grocery"](${around});`,
+          `way["shop"~"bakery|deli|supermarket|convenience|grocery"](${around});`,
+          `relation["shop"~"bakery|deli|supermarket|convenience|grocery"](${around});`
+        ];
+      }
+
+      // We also want "German-ness":
+      //  - cuisine=german
+      //  - OR name/description/brand includes keyword (if user typed one)
+      //
+      // Overpass doesn't do complex boolean logic elegantly for all tags,
+      // so we fetch likely places then filter in JavaScript.
+      const query = `
+        [out:json][timeout:25];
+        (
+          ${filters.join("\n")}
+        );
+        out center tags;
+      `;
+
+      // Overpass endpoint (main). If rate limited, you can swap to another instance.
+      const overpassUrl = "https://overpass-api.de/api/interpreter";
+
+      const res = await fetch(overpassUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: query
+      });
+
+      if (!res.ok) {
+        throw new Error("Overpass search failed (network / rate limit).");
+      }
+
+      const data = await res.json();
+      const elements = (data && data.elements) ? data.elements : [];
+
+      // Normalize OSM element into a consistent result object.
+      let results = elements.map((el) => {
+        // Node elements store lat/lon directly.
+        // Ways/relations may store a computed "center" object when using `out center`.
+        const lat = (typeof el.lat === "number") ? el.lat : (el.center ? el.center.lat : null);
+        const lon = (typeof el.lon === "number") ? el.lon : (el.center ? el.center.lon : null);
+
+        const tags = el.tags || {};
+        const name = tags.name || tags.brand || "Unnamed place";
+
+        // Build a human-readable address from tags, if present.
+        const addrParts = [
+          tags["addr:housenumber"] ? `${tags["addr:housenumber"]}` : "",
+          tags["addr:street"] ? `${tags["addr:street"]}` : "",
+        ].filter(Boolean);
+        const cityParts = [
+          tags["addr:city"] ? `${tags["addr:city"]}` : "",
+          tags["addr:state"] ? `${tags["addr:state"]}` : "",
+          tags["addr:postcode"] ? `${tags["addr:postcode"]}` : "",
+        ].filter(Boolean);
+
+        const address = [
+          addrParts.join(" "),
+          cityParts.join(", "),
+          tags["addr:country"] || ""
+        ].filter(Boolean).join(" • ");
+
+        // OSM does not usually have price level like Google Places.
+        // We still expose the field so your UI always shows "Price: ..."
+        // (Later, if you switch to Google/Yelp, you can populate this.)
+        const price = "N/A";
+
+        // Compute distance in miles (requires a valid center).
+        const distanceMiles = (lat != null && lon != null)
+          ? haversineMiles(center.lat, center.lon, lat, lon)
+          : Number.POSITIVE_INFINITY;
+
+        // Identify a category label from OSM tags (for display).
+        const catLabel =
+          tags.amenity ? tags.amenity :
+          tags.shop ? tags.shop :
+          "place";
+
+        // Use website tag if present.
+        const website = tags.website || tags["contact:website"] || "";
+
+        // Grab opening hours text if present.
+        const hours = tags.opening_hours || "";
+
+        // German signal: cuisine tag, or name/description containing "German"/"Deutsch"
+        const cuisine = (tags.cuisine || "").toLowerCase();
+        const desc = (tags.description || "").toLowerCase();
+        const n = (name || "").toLowerCase();
+        const germanSignal =
+          cuisine.includes("german") ||
+          n.includes("german") || n.includes("deutsch") ||
+          desc.includes("german") || desc.includes("deutsch");
+
+        // Keyword match (if user typed one).
+        // We match on name + brand + description + cuisine.
+        const blob = [
+          name,
+          tags.brand || "",
+          tags.description || "",
+          tags.cuisine || "",
+          tags["shop"] || "",
+          tags["amenity"] || ""
+        ].join(" ").toLowerCase();
+
+        const keywordMatch = kw ? blob.includes(kw.toLowerCase()) : true;
+
+        return {
+          id: `${el.type}/${el.id}`,
+          name,
+          lat: (lat == null ? null : Number(lat)),
+          lon: (lon == null ? null : Number(lon)),
+          address: address || (tags["addr:full"] || ""),
+          category: catLabel,
+          cuisine: tags.cuisine || "",
+          hours,
+          website,
+          price,
+          distanceMiles,
+          germanSignal,
+          keywordMatch
+        };
+      });
+
+      // Filter results:
+      //  - must be within radius
+      //  - if keyword exists, must match keyword OR strong german signal
+      //  - if no keyword, keep strong german signal OR cuisine tag contains german
+      results = results.filter((r) => {
+        // Must have coordinates.
+        if (!Number.isFinite(r.distanceMiles)) return false;
+
+        // Radius check.
+        if (r.distanceMiles > (radiusMeters / 1609.344)) return false;
+
+        // If user provided keyword, require keyword match OR germanSignal.
+        if (kw) return r.keywordMatch || r.germanSignal;
+
+        // If no keyword, prefer germanSignal. (Keeps results “German-ish”.)
+        return r.germanSignal;
+      });
+
+      // Sort by distance.
+      results.sort((a, b) => a.distanceMiles - b.distanceMiles);
+
+      // Return.
+      return results;
+    }
+
+    /* ============================================================
+       RENDER RESULTS (LIST)
+       ============================================================ */
+    function renderResults(results) {
+      // Clear old results.
+      elResults.innerHTML = "";
+
+      // If no results, show an empty state.
+      if (!results || results.length === 0) {
+        elResults.innerHTML = `
+          <div class="result" style="grid-column: 1 / -1;">
+            <h3>No results found</h3>
+            <div class="meta">
+              <div>Try:</div>
+              <div>• increasing the radius</div>
+              <div>• adding a keyword like “bratwurst”, “German bakery”, or “deli”</div>
+              <div>• trying a nearby city/zip code</div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // Otherwise, render each result as a card.
+      results.forEach((r, idx) => {
+        // Create a Google Maps "directions" link (works everywhere).
+        const gmapsLink = (r.lat != null && r.lon != null)
+          ? `https://www.google.com/maps?q=${encodeURIComponent(r.lat + "," + r.lon)}`
+          : "";
+
+        // If OSM website is missing, we omit that button.
+        const hasWebsite = !!(r.website && r.website.startsWith("http"));
+
+        // Build a small “pill row” of key facts.
+        const pills = [];
+
+        // Distance pill
+        pills.push(`<span class="pill">${r.distanceMiles.toFixed(1)} mi</span>`);
+
+        // Category pill
+        pills.push(`<span class="pill">${escapeHtml(r.category)}</span>`);
+
+        // Cuisine pill if present
+        if (r.cuisine) pills.push(`<span class="pill">Cuisine: ${escapeHtml(r.cuisine)}</span>`);
+
+        // Price pill (kept visible even though OSM usually lacks it)
+        pills.push(`<span class="pill">Price: ${escapeHtml(r.price)}</span>`);
+
+        // Build the card HTML.
+        const card = document.createElement("div");
+        card.className = "result";
+
+        card.innerHTML = `
+          <h3>${escapeHtml(r.name)}</h3>
+          <div class="meta">
+            <div><b>Address:</b> ${escapeHtml(r.address || "Not listed")}</div>
+            ${r.hours ? `<div><b>Hours:</b> ${escapeHtml(r.hours)}</div>` : `<div><b>Hours:</b> Not listed</div>`}
+          </div>
+
+          <div class="pillrow">${pills.join("")}</div>
+
+          <div class="actions">
+            ${gmapsLink ? `<a class="linkbtn" href="${gmapsLink}" target="_blank" rel="noopener">Map</a>` : ""}
+            ${hasWebsite ? `<a class="linkbtn" href="${escapeHtml(r.website)}" target="_blank" rel="noopener">Website</a>` : ""}
+            <button class="btn" type="button" data-focus="${idx}">Show on map</button>
+          </div>
+        `;
+
+        // When user clicks “Show on map”, switch to map view and open the marker popup.
+        card.querySelector('button[data-focus]').addEventListener("click", () => {
+          // Switch UI to map view.
+          setView("map");
+
+          // Ensure map exists.
+          ensureMap();
+
+          // Find marker by matching coordinates (simple approach).
+          // We'll just pan to the location; popups are bound on markers.
+          if (r.lat != null && r.lon != null) {
+            map.setView([r.lat, r.lon], Math.max(map.getZoom(), 14));
+          }
+        });
+
+        elResults.appendChild(card);
+      });
+    }
+
+    /* ============================================================
+       VIEW TOGGLING
+       ============================================================ */
+    function setView(which) {
+      const isMap = (which === "map");
+
+      // Toggle button active state.
+      elBtnMap.classList.toggle("active", isMap);
+      elBtnList.classList.toggle("active", !isMap);
+
+      // Toggle visibility.
+      elMap.style.display = isMap ? "block" : "none";
+      elResults.style.display = isMap ? "none" : "grid";
+
+      // If we just showed the map, Leaflet needs a resize fix.
+      if (isMap && map) {
+        setTimeout(() => map.invalidateSize(), 50);
+      }
+    }
+
+    elBtnList.addEventListener("click", () => setView("list"));
+    elBtnMap.addEventListener("click", () => {
+      setView("map");
+      // If there are results and we have a center, ensure map draws them.
+      if (lastCenter && lastResults.length) {
+        renderMap(lastResults, lastCenter);
+      } else {
+        ensureMap();
+      }
+    });
+
+    // Default view.
+    setView("list");
+
+    /* ============================================================
+       GPS BUTTON (GET CURRENT LOCATION)
+       ============================================================ */
+    elBtnGps.addEventListener("click", async () => {
+      // Basic feature detection.
+      if (!navigator.geolocation) {
+        setStatus("Your browser does not support GPS location.");
+        return;
+      }
+
+      try {
+        setGpsLoading(true);
+        setStatus("Getting your current location…");
+
+        // Wrap geolocation in a Promise so we can use async/await.
+        const coords = await new Promise((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve(pos.coords),
+            (err) => reject(err),
+            { enableHighAccuracy: true, timeout: 10000 }
+          );
+        });
+
+        userCoords = { lat: coords.latitude, lon: coords.longitude };
+
+        // Update the location field so user knows GPS is active.
+        elWhere.value = "Current Location (GPS)";
+
+        setStatus("Location set from GPS. Now click <b>Find German Food</b>.");
+      } catch (err) {
+        setStatus("Could not access location. Please allow location permission or type a location.");
+      } finally {
+        setGpsLoading(false);
+      }
+    });
+
+    /* ============================================================
+       SEARCH BUTTON (MAIN FLOW)
+       ============================================================ */
+    elBtnSearch.addEventListener("click", async () => {
+      // Grab user inputs.
+      const keyword = elQ.value.trim();
+      const category = elCategory.value;
+      const radiusMiles = parseFloat(elRadius.value);
+
+      // Decide where we search:
+      // 1) If user pressed GPS, we use userCoords
+      // 2) Otherwise we geocode what they typed into the location box
+      const whereText = elWhere.value.trim();
+
+      // If they typed nothing AND have no GPS, stop early.
+      if (!whereText && !userCoords) {
+        setStatus("Please type a location (city/state/address) or click <b>Use GPS</b>.");
+        return;
+      }
+
+      // If they typed something but it’s the GPS label, use GPS.
+      const useGps = userCoords && (whereText.toLowerCase().includes("current location") || whereText.toLowerCase().includes("gps"));
+
+      let center = null;
+
+      try {
+        setLoading(true);
+        setStatus("Searching… (this may take a few seconds)");
+
+        // Determine center coordinates.
+        if (useGps) {
+          center = userCoords;
+        } else {
+          // Geocode typed location.
+          const geo = await geocodeLocation(whereText);
+          if (!geo) {
+            setStatus("Could not find that location. Try a more specific city/state or address.");
+            setLoading(false);
+            return;
+          }
+          center = { lat: geo.lat, lon: geo.lon };
+          setStatus(`Searching near: <b>${escapeHtml(geo.displayName)}</b>`);
+        }
+
+        // Save last center for later map toggles.
+        lastCenter = center;
+
+        // Convert radius to meters for Overpass.
+        const radiusMeters = milesToMeters(radiusMiles);
+
+        // Run Overpass search.
+        const results = await overpassSearch(center, radiusMeters, keyword, category);
+
+        // Save results (for toggling between list/map without re-query).
+        lastResults = results;
+
+        // Render list results.
+        renderResults(results);
+
+        // Also render map markers if map view is active.
+        if (elBtnMap.classList.contains("active")) {
+          renderMap(results, center);
+        }
+
+        // Update status with a simple summary.
+        const summaryKeyword = keyword ? ` for <b>${escapeHtml(keyword)}</b>` : "";
+        setStatus(`Found <b>${results.length}</b> result(s) within <b>${radiusMiles}</b> mile(s)${summaryKeyword}.`);
+      } catch (err) {
+        // A friendly error message for network/rate-limit cases.
+        setStatus(`
+          Something went wrong while searching (Overpass/Nominatim may be slow or rate-limited).
+          Please try again in a moment, or reduce radius.
+        `);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    /* ============================================================
+       NICE-TO-HAVE: ENTER KEY TRIGGERS SEARCH
+       ============================================================ */
+    [elQ, elWhere].forEach((input) => {
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          elBtnSearch.click();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
